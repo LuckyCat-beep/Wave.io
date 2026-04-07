@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Wave.io Pro Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; touch-action: none; font-family: sans-serif; color: white; }
+        canvas { display: block; opacity: 0; transition: opacity 2s; }
+        #loading-screen { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; z-index: 2000; transition: opacity 1s; pointer-events: none; }
+        .overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 1000; background: rgba(0,0,0,0.8); }
+        h1 { color: #00f2ff; font-size: 50px; text-shadow: 0 0 20px #00f2ff; margin: 10px; }
+        .btn { padding: 12px 40px; border-radius: 25px; border: none; background: #00f2ff; color: #000; font-size: 18px; font-weight: bold; margin: 10px; }
+        .btn-sec { background: transparent; border: 2px solid #00f2ff; color: #00f2ff; }
+        input { padding: 12px; width: 200px; border-radius: 20px; border: 2px solid #00f2ff; background: #000; color: #fff; text-align: center; outline: none; }
+        #settings { display: none; }
+        .setting-row { margin: 15px 0; text-align: center; }
+        .color-opt { display: inline-block; width: 30px; height: 30px; border-radius: 50%; margin: 0 5px; border: 2px solid white; }
+        #gameUI { display: none; }
+        #leaderboard { position: fixed; top: 10px; right: 10px; background: rgba(0,0,0,0.7); padding: 10px; border-radius: 5px; font-size: 11px; min-width: 150px; border: 1px solid #00f2ff33; z-index: 100; }
+        #joy { position: fixed; bottom: 50px; left: 50px; width: 90px; height: 90px; border: 2px solid #333; border-radius: 50%; background: rgba(255,255,255,0.05); z-index: 100; }
+        #knob { position: absolute; top: 25px; left: 25px; width: 40px; height: 40px; background: #00f2ff; border-radius: 50%; opacity: 0.5; pointer-events: none; }
+    </style>
+</head>
+<body>
+    <div id="loading-screen"></div>
+    <div id="menu" class="overlay">
+        <h1>WAVE.IO</h1>
+        <input type="text" id="nickInput" placeholder="NICKNAME" maxlength="10">
+        <button class="btn" onclick="startGame()">PLAY</button>
+        <button class="btn btn-sec" onclick="showSettings(true)">SETTINGS</button>
+    </div>
+    <div id="settings" class="overlay">
+        <h2>SETTINGS</h2>
+        <div class="setting-row"><div>SKIN COLOR</div><div id="skinOpts"></div></div>
+        <div class="setting-row"><div>CONTROL</div><button class="btn btn-sec" id="ctrlBtn" onclick="toggleCtrl()">JOYSTICK</button></div>
+        <div class="setting-row"><div>BACKGROUND</div><button class="btn btn-sec" id="bgBtn" onclick="toggleBG()">SPACE</button></div>
+        <button class="btn" onclick="showSettings(false)">BACK</button>
+    </div>
+    <div id="gameUI"><div id="leaderboard"></div><div id="joy"><div id="knob"></div></div></div>
+    <canvas id="cvs"></canvas>
+
+<script>
+const cvs = document.getElementById('cvs'), ctx = cvs.getContext('2d');
+const menu = document.getElementById('menu'), settings = document.getElementById('settings'), gameUI = document.getElementById('gameUI');
+const knob = document.getElementById('knob'), joy = document.getElementById('joy'), lb = document.getElementById('leaderboard');
+
+let w, h, score = 0, waveTime = 0, gameStarted = false;
+let move = { x: 1, y: 0, active: false };
+let config = { color: '#00f2ff', control: 'joy', bg: '#050505' };
+const player = { x: 0, y: 0, ang: 0, spd: 3.5, hist: [], len: 25, name: "You" };
+const MAP = 3500, foods = [], bots = [];
+
+// Скины
+const colors = ['#00f2ff', '#ff0055', '#aaff00', '#ffaa00', '#ffffff'];
+colors.forEach(c => {
+    let div = document.createElement('div'); div.className = 'color-opt'; div.style.background = c;
+    div.onclick = () => { config.color = c; knob.style.background = c; };
+    document.getElementById('skinOpts').appendChild(div);
+});
+
+function showSettings(s) { menu.style.display = s ? 'none' : 'flex'; settings.style.display = s ? 'flex' : 'none'; }
+function toggleCtrl() { config.control = config.control === 'joy' ? 'touch' : 'joy'; document.getElementById('ctrlBtn').innerText = config.control.toUpperCase(); joy.style.display = config.control === 'joy' ? 'block' : 'none'; }
+function toggleBG() { const b = {'#050505':'SPACE','#000814':'ABYSS','#1a1a1a':'GRID'}; const k = Object.keys(b); config.bg = k[(k.indexOf(config.bg)+1)%k.length]; document.getElementById('bgBtn').innerText = b[config.bg]; }
+
+setTimeout(() => { document.getElementById('loading-screen').style.opacity = '0'; cvs.style.opacity = '1'; setTimeout(() => { menu.style.opacity = '1'; }, 1000); }, 3000);
+
+function startGame() { const n = document.getElementById('nickInput').value; if(n) player.name = n.toUpperCase(); menu.style.display = 'none'; gameUI.style.display = 'block'; gameStarted = true; }
+
+// Управление
+window.addEventListener('touchstart', (e) => { if(gameStarted && (config.control === 'touch' || e.target === joy)) move.active = true; }, {passive: false});
+window.addEventListener('touchmove', (e) => {
+    if(!move.active || !gameStarted) return;
+    const t = e.touches[0]; let dx, dy;
+    if(config.control === 'joy') { const r = joy.getBoundingClientRect(); dx = t.clientX - (r.left + r.width/2); dy = t.clientY - (r.top + r.height/2); }
+    else { dx = t.clientX - w/2; dy = t.clientY - h/2; }
+    const d = Math.hypot(dx, dy);
+    if(d > 1) { move.x = dx/d; move.y = dy/d; if(config.control === 'joy') { const l = Math.min(d, 35); knob.style.transform = `translate(${move.x*l}px, ${move.y*l}px)`; } }
+    e.preventDefault();
+}, {passive: false});
+window.addEventListener('touchend', () => { move.active = false; knob.style.transform = 'translate(0,0)'; });
+
+function spawnF(x, y, mega = false) {
+    const a = Math.random()*6.28, r = Math.sqrt(Math.random())*MAP;
+    foods.push({ x: x??Math.cos(a)*r, y: y??Math.sin(a)*r, c: mega?config.color:`hsl(${Math.random()*360},70%,60%)`, s: mega?14:7, v: mega?5:1, p: Math.random()*10 });
+}
+
+function createBot() {
+    const isGiant = Math.random() < 0.15; // 15% шанс на длинного бота
+    return { 
+        x:(Math.random()-0.5)*MAP*1.5, y:(Math.random()-0.5)*MAP*1.5, ang:Math.random()*6, hist:[], 
+        len: isGiant ? 150 + Math.random()*100 : 30 + Math.random()*30, 
+        c:`hsl(${Math.random()*360},70%,60%)`, n: "Player_"+Math.floor(Math.random()*999), vS: Math.random()*500 
+    };
+}
+
+function init() {
+    w = cvs.width = window.innerWidth; h = cvs.height = window.innerHeight;
+    for(let i=0; i<250; i++) spawnF();
+    for(let i=0; i<15; i++) bots.push(createBot());
+    loop();
+}
+
+// Виртуальный рост топа (медленный и живой)
+setInterval(() => {
+    bots.forEach(b => { if(Math.random() < 0.3) b.vS += Math.floor(Math.random() * 5); });
+}, 2000);
+
+function die() {
+    gameStarted = false; player.hist.forEach((p, i) => { if(i%5===0) spawnF(p.x, p.y, true); });
+    player.x = 0; player.y = 0; score = 0; player.len = 25; player.hist = [];
+    gameUI.style.display = 'none'; menu.style.display = 'flex';
+}
+
+function loop() {
+    if(gameStarted) {
+        player.ang = Math.atan2(move.y, move.x); player.x += move.x * player.spd; player.y += move.y * player.spd;
+        player.hist.push({x: player.x, y: player.y}); if(player.hist.length > player.len) player.hist.shift();
+        if(Math.hypot(player.x, player.y) > MAP) die();
+    }
+    waveTime += 0.12; ctx.fillStyle = config.bg; ctx.fillRect(0,0,w,h);
+    ctx.save(); ctx.translate(w/2 - player.x, h/2 - player.y);
+    ctx.strokeStyle = '#222'; ctx.beginPath();
+    for(let i=-MAP; i<=MAP; i+=500) { ctx.moveTo(i,-MAP); ctx.lineTo(i,MAP); ctx.moveTo(-MAP,i); ctx.lineTo(MAP,i); }
+    ctx.stroke();
+    ctx.strokeStyle = '#f03'; ctx.lineWidth = 20; ctx.beginPath(); ctx.arc(0,0,MAP,0,7); ctx.stroke();
+
+    bots.forEach((b, bi) => {
+        b.ang += (Math.random()-0.5)*0.1; b.x += Math.cos(b.ang)*2.3; b.y += Math.sin(b.ang)*2.3;
+        b.hist.push({x: b.x, y: b.y}); if(b.hist.length > b.len) b.hist.shift();
+        if(Math.hypot(b.x, b.y) > MAP) b.ang = Math.atan2(-b.y, -b.x);
+        if(gameStarted) {
+            if(player.hist.some(p => Math.hypot(b.x-p.x, b.y-p.y) < 18)) { b.hist.forEach((hp, i) => { if(i%6===0) spawnF(hp.x, hp.y, true); }); bots[bi] = createBot(); score+=15; }
+            if(b.hist.some(p => Math.hypot(player.x-p.x, player.y-p.y) < 18)) die();
+        }
+        drawW(b, b.c, Date.now()*0.01);
+    });
+
+    foods.forEach((f, i) => {
+        const d = Math.sin(Date.now()*0.005 + f.p)*3; ctx.fillStyle = f.c; ctx.fillRect(f.x-(f.s+d)/2, f.y-(f.s+d)/2, f.s+d, f.s+d);
+        if(gameStarted && Math.hypot(player.x-f.x, player.y-f.y) < 30) { score += f.v; player.len += f.v*1.2; foods.splice(i, 1); spawnF(); }
+    });
+
+    if(gameStarted) drawW(player, config.color, waveTime);
+    ctx.restore();
+    if(gameStarted) updateLB();
+    requestAnimationFrame(loop);
+}
+
+function updateLB() {
+    let l = [{n: player.name, s: score, m: true}, ...bots.map(b => ({n: b.n, s: Math.floor(b.len + b.vS), m: false}))].sort((a,b)=>b.s-a.s);
+    lb.innerHTML = l.slice(0, 6).map(i => `<div style="display:flex; justify-content:space-between; margin:2px 0; color:${i.m?config.color:'#fff'}"><span>${i.n}</span><span>${i.s}</span></div>`).join('');
+}
+
+function drawW(e, c, t) {
+    if(e.hist.length < 2) return;
+    ctx.beginPath(); ctx.strokeStyle = c; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    for(let i=0; i<e.hist.length; i++) {
+        const wv = Math.sin(i*0.4 - t) * 12 * (1 - i/e.hist.length);
+        ctx.lineTo(e.hist[i].x + Math.cos(e.ang+1.5)*wv, e.hist[i].y + Math.sin(e.ang+1.5)*wv);
+    }
+    ctx.stroke();
+    ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(e.ang); ctx.fillStyle = c;
+    ctx.beginPath(); ctx.moveTo(20,0); ctx.lineTo(-12,-12); ctx.lineTo(-12,12); ctx.fill(); ctx.restore();
+}
+
+window.onresize = () => { w = cvs.width = window.innerWidth; h = cvs.height = window.innerHeight; };
+init();
+</script>
+</body>
+</html>
